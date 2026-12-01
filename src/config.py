@@ -1,4 +1,4 @@
-APP_NAME = "Vocalis"
+APP_NAME = "OrateAI"
 APP_TAGLINE = "Your Personal AI Speaking Coach"
 
 CATEGORIES = [
