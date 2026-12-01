@@ -5,7 +5,7 @@ import hashlib
 import time
 from src.speech.rewriter import rewrite_speech
 from audio_recorder_streamlit import audio_recorder
-
+from src.graph.workflow import run_evaluation
 from src.topic_generator import generate_topic
 from src.config import (
     APP_NAME,
@@ -24,7 +24,7 @@ from src.speech.transcriber import transcribe_audio
 # ==================================================
 
 st.set_page_config(
-    page_title="Vocalis | AI Speaking Coach",
+    page_title="OrateAI | AI Speaking Coach",
     page_icon="🎙️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -131,7 +131,8 @@ defaults = {
     "audio_bytes": None,
     "audio_duration": None,
     "transcript": None,
-
+    "evaluation_result": None,
+    "evaluated_transcript": None,
     "recording_active": False,
     "recording_started_at": None,
     "recording_id": 0,
@@ -207,7 +208,7 @@ def show_recording_timer():
 
 with st.sidebar:
 
-    st.markdown("# 🎙️ Vocalis")
+    st.markdown("# 🎙️ OrateAI")
     st.caption("YOUR PERSONAL AI SPEAKING COACH")
 
     st.divider()
@@ -311,7 +312,7 @@ if st.session_state.page == "Practice":
                 st.session_state.audio_bytes = None
                 st.session_state.audio_duration = None
                 st.session_state.transcript = None
-
+                st.session_state.evaluation_result = None
                 st.session_state.last_audio_hash = None
 
                 st.session_state.recording_id += 1
@@ -534,15 +535,49 @@ if st.session_state.page == "Practice":
 
                 edited_transcript = st.text_area(
                     "Edit your transcript",
-
                     value=st.session_state.transcript,
-
                     height=250,
-
                     key=f"transcript_editor_{st.session_state.recording_id}"
                 )
 
                 st.session_state.transcript = edited_transcript
+
+                # ----------------------------------
+                # EVALUATE UPDATED TRANSCRIPT
+                # ----------------------------------
+
+                st.markdown("---")
+
+                if st.button(
+                    "🚀 Evaluate This Transcript",
+                    use_container_width=True,
+                    key=f"evaluate_{st.session_state.recording_id}"
+                ):
+                    if not st.session_state.transcript.strip():
+                        st.warning("Please enter some speech before evaluation.")
+
+                    elif not st.session_state.audio_bytes:
+                        st.warning("Please record your speech first.")
+
+                    else:
+                        initial_state = {
+                            "topic": st.session_state.topic,
+                            "transcript": st.session_state.transcript,
+                            "audio_bytes": st.session_state.audio_bytes,
+                            "audio_duration": st.session_state.audio_duration
+                        }
+
+                        try:
+                            with st.spinner("🤖 Evaluating your updated transcript..."):
+                                result = run_evaluation(initial_state)
+
+                                st.session_state.evaluation_result = result
+                                st.session_state.evaluated_transcript = st.session_state.transcript
+
+                            st.success("Your updated evaluation is ready!")
+
+                        except Exception as e:
+                            st.error(f"Evaluation failed: {e}")
 
                 word_count = len(
                     edited_transcript.split()
@@ -577,6 +612,163 @@ if st.session_state.page == "Practice":
                 st.success(
                     "Your transcript is ready for evaluation."
                 )
+
+                # ----------------------------------
+                # AI SPEECH EVALUATION
+                # ----------------------------------
+
+                st.markdown("---")
+                st.markdown("## 📊 Evaluate your speech")
+
+                if st.button(
+                    "🚀 Evaluate My Speech",
+                    use_container_width=True
+                ):
+                    if not st.session_state.transcript.strip():
+                        st.warning("Please enter your speech before evaluation.")
+
+                    elif not st.session_state.audio_bytes:
+                        st.warning("Audio recording is missing.")
+
+                    else:
+                        initial_state = {
+                            "topic": st.session_state.topic,
+                            "transcript": st.session_state.transcript,
+                            "audio_bytes": st.session_state.audio_bytes,
+                            "audio_duration": st.session_state.audio_duration
+                        }
+
+                        try:
+                            # st.session_state.evaluation_result = None
+                            with st.spinner(
+                                "🤖 AI is evaluating your speech across six criteria..."
+                            ):
+                                result = run_evaluation(initial_state)
+
+                                st.session_state.evaluation_result = result
+
+                            st.success("Your speech evaluation is complete!")
+
+                        except Exception as e:
+                            st.error(f"Speech evaluation failed: {e}")
+
+                
+                    # ----------------------------------
+                    # DISPLAY EVALUATION RESULTS
+                    # ----------------------------------
+
+                    if st.session_state.evaluation_result:
+
+                        result = st.session_state.evaluation_result
+                        if st.session_state.transcript == st.session_state.evaluated_transcript:
+                            st.success("This evaluation matches your current transcript.")
+                        else:
+                            st.warning(
+                                "Your transcript has changed. The displayed evaluation "
+                                "belongs to an earlier version. Evaluate again to update it."
+                            )
+                        st.markdown("---")
+                        st.markdown("## 🏆 Your Speaking Evaluation")
+
+                        # Overall score
+                        overall_score = result.get("overall_score")
+
+                        if overall_score is not None:
+                            st.markdown(
+                                f"""
+                                <div class="metric-card">
+                                    <div class="metric-label">OVERALL SPEAKING SCORE</div>
+                                    <div class="metric-value">{overall_score:.2f}/100</div>
+                                </div>
+                                """,
+                                unsafe_allow_html=True
+                            )
+
+                        # Overall feedback
+                        st.markdown("### 💬 Overall Feedback")
+                        st.write(result.get("overall_feedback", "No feedback available."))
+
+                        # Individual evaluations
+                        evaluations = result.get("evaluation_results", {})
+
+                        evaluation_labels = {
+                            "grammar": "📝 Grammar",
+                            "vocabulary": "📚 Vocabulary",
+                            "fluency": "🗣️ Fluency",
+                            "articulation": "🎙️ Articulation",
+                            "content_relevance": "🎯 Content Relevance",
+                            "sentence_structure": "✍️ Sentence Structure"
+                        }
+
+                        st.markdown("### 📋 Detailed Evaluation")
+
+                        for key, label in evaluation_labels.items():
+
+                            evaluation = evaluations.get(key)
+
+                            if not evaluation:
+                                continue
+
+                            with st.expander(
+                                f"{label} — {evaluation.get('score', 0):.1f}/100"
+                            ):
+
+                                st.metric("Score", f"{evaluation.get('score', 0):.1f}/100")
+
+                                st.markdown("**Strengths**")
+
+                                for strength in evaluation.get("strengths", []):
+                                    st.markdown(f"- {strength}")
+
+                                # Display evaluator-specific feedback fields
+                                for field in ["mistakes", "suggestions", "issues", "observations"]:
+
+                                    items = evaluation.get(field, [])
+
+                                    if items:
+                                        st.markdown(f"**{field.replace('_', ' ').title()}**")
+
+                                        for item in items:
+
+                                            if isinstance(item, dict):
+                                                st.markdown(
+                                                    f"- **Original:** {item.get('original', item.get('example', ''))}"
+                                                )
+
+                                                if item.get("corrected"):
+                                                    st.markdown(
+                                                        f"  - **Corrected:** {item['corrected']}"
+                                                    )
+
+                                                if item.get("improved"):
+                                                    st.markdown(
+                                                        f"  - **Improved:** {item['improved']}"
+                                                    )
+
+                                                if item.get("suggestion"):
+                                                    st.markdown(
+                                                        f"  - **Suggestion:** {item['suggestion']}"
+                                                    )
+
+                                                if item.get("explanation"):
+                                                    st.markdown(
+                                                        f"  - **Explanation:** {item['explanation']}"
+                                                    )
+
+                                            else:
+                                                st.markdown(f"- {item}")
+
+                                st.markdown("**Evaluator Feedback**")
+                                st.write(evaluation.get("feedback", "No feedback available."))
+
+                        # Errors, if any
+                        errors = result.get("errors", [])
+
+                        if errors:
+                            st.warning("Some evaluation components reported errors.")
+                            for error in errors:
+                                st.write(f"- {error}")
+
 
                 # ----------------------------------
                 # AI SPEECH REWRITING
@@ -694,9 +886,9 @@ if st.session_state.page == "Practice":
                     st.session_state.audio_bytes = None
                     st.session_state.audio_duration = None
                     st.session_state.transcript = None
-
+                    st.session_state.evaluation_result = None
                     st.session_state.last_audio_hash = None
-
+                    st.session_state.evaluated_transcript = None
                     st.session_state.recording_id += 1
                     st.session_state.rewritten_text = None
                     st.session_state.rewritten_style = None
